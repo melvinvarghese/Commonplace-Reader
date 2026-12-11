@@ -35,6 +35,7 @@ class ReaderRepository(
     override suspend fun getSource(sourceId: String): SourceEntity? = withContext(io) { dao.source(sourceId) }
     override suspend fun getBookmarks(sourceId: String): List<BookmarkEntity> = withContext(io) { dao.bookmarks(sourceId) }
     fun observeSources() = dao.observeSources()
+    fun observeLatestEpubId() = dao.observeLatestEpubId()
     override fun observeEntries(sourceId: String) = dao.observeEntries(sourceId)
 
     override suspend fun saveCapture(

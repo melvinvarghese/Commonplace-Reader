@@ -214,9 +214,23 @@ internal object HybridFixture {
         val x1 = webOrigin[0] + (if (vertical) centerX else rect.getDouble("right") * density - 2).toInt()
         val y0 = webOrigin[1] + (if (vertical) rect.getDouble("top") * density + 2 else centerY).toInt()
         val y1 = webOrigin[1] + (if (vertical) rect.getDouble("bottom") * density - 2 else centerY).toInt()
+        val visibleBounds = android.graphics.Rect()
+        scenario.onActivity {
+            assertTrue("The PDF text layer must be in the focused window", host.web.hasWindowFocus())
+            assertTrue("The PDF text layer must be on screen", host.web.getLocalVisibleRect(visibleBounds))
+            visibleBounds.offset(webOrigin[0], webOrigin[1])
+        }
+        assertTrue("Gesture must stay on the PDF text layer: $visibleBounds, ($x0,$y0) to ($x1,$y1)",
+            visibleBounds.contains(x0, y0) && visibleBounds.contains(x1, y1))
         val start = android.os.SystemClock.uptimeMillis()
         fun send(action: Int, x: Int, y: Int, time: Long) {
-            instrumentation.sendPointerSync(MotionEvent.obtain(start, time, action, x.toFloat(), y.toFloat(), 0))
+            val event = MotionEvent.obtain(start, time, action, x.toFloat(), y.toFloat(), 0)
+            try {
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                assertTrue("PDF touch event was rejected", instrumentation.uiAutomation.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
+            }
         }
         send(MotionEvent.ACTION_DOWN, x0, y0, start)
         Thread.sleep(700)

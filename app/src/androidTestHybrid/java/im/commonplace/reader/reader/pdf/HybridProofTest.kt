@@ -43,7 +43,15 @@ class HybridProofTest {
     private fun launch(sourceId: String) = ActivityScenario.launch<ReaderActivity>(
         Intent(context, ReaderActivity::class.java).putExtra("sourceId", sourceId))
 
-    private fun waitFor(condition: () -> Boolean) = HybridFixture.await("hybrid reader state", condition = condition)
+    private fun waitFor(condition: () -> Boolean) = HybridFixture.await("hybrid reader state") {
+        compose.waitForIdle()
+        condition()
+    }
+
+    private fun host(scenario: ActivityScenario<ReaderActivity>): HybridPdfView {
+        compose.waitUntil(30_000) { HybridFixture.findHostIn(scenario)?.ready == true }
+        return HybridFixture.host(scenario)
+    }
 
     @Test fun offlineNativeRenderingAndRealTextGesture() {
         Log.i("HybridProof", "START API ${Build.VERSION.SDK_INT}; disposable hybrid PDF.js 4.10.38 + AndroidPdfViewer 3.1.0-beta.1")
@@ -73,7 +81,7 @@ class HybridProofTest {
         val quotation = "A quiet synthetic page for local reader testing."
         launch(source.id).use { scenario ->
             waitFor { HybridFixture.state(scenario).phase != ReaderPhase.Opening }
-            val host = HybridFixture.host(scenario)
+            val host = host(scenario)
             HybridFixture.assertStartupAndWorker(scenario, host)
             assertTrue(host.ready)
             assertEquals(1, host.pageCount)
@@ -96,7 +104,7 @@ class HybridProofTest {
         val source = HybridFixture.source("rotated-cropped.pdf")
         val quotation = "Crop and rotation reference phrase."
         launch(source.id).use { scenario ->
-            val host = HybridFixture.host(scenario)
+            val host = host(scenario)
             val expected = HybridFixture.manifestEntry("rotated-cropped.pdf").getJSONObject("expected")
             for (zoom in listOf(1, 2)) {
                 waitFor { host.ready && host.frame?.optInt("zoom", 0) == zoom }
@@ -127,7 +135,7 @@ class HybridProofTest {
         val quotation = "Repeated passage: amber lantern."
         val reflection = "Hybrid page-two reflection."
         launch(source.id).use { scenario ->
-            val host = HybridFixture.host(scenario)
+            val host = host(scenario)
             assertEquals(2, host.pageCount)
             compose.onNodeWithText("Next page").performClick()
             waitFor { host.pageInfo?.optInt("pageIndex", -1) == 1 }

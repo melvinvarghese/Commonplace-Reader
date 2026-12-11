@@ -55,7 +55,7 @@ class ReaderRecoveryProbe {
             val native = ReadiumProofTest.navigator(scenario, compose)
             ReadiumProofTest.waitForWeb(scenario, "one.xhtml")
             val selected = ReadiumProofTest.selectSecond(scenario, native)
-            compose.onNodeWithText("Keep selected passage").performScrollTo().performClick()
+            compose.clickReaderTool("Keep selected passage")
             compose.onNodeWithTag("reader-reflection").performScrollTo().performTextInput(ReaderProofFixture.REFLECTION)
             compose.onNodeWithTag("reader-save").performScrollTo().performClick()
             ReadiumProofTest.await(message = { fixtureDiagnostics(scenario, source.id) }) {
@@ -68,7 +68,7 @@ class ReaderRecoveryProbe {
             assertEquals(selected.toJSON().toString(), entry.location!!.payloadJson)
             ReadiumProofTest.go(scenario, native, Locator.fromJSON(JSONObject("""{"href":"EPUB/two.xhtml","type":"application/xhtml+xml"}"""))!!)
             ReadiumProofTest.waitForWeb(scenario, "two.xhtml")
-            compose.onNodeWithText("Bookmark").performScrollTo().performClick()
+            compose.clickReaderTool("Bookmark")
             ReadiumProofTest.await { runBlocking { repository.getBookmarks(source.id).size == 1 } }
             val expectedBookmark = runBlocking { repository.getBookmarks(source.id).single().location.payloadJson }
             ReadiumProofTest.script(scenario, "two.xhtml", """(function(){var node=document.querySelector('p').firstChild;var range=document.createRange();range.selectNodeContents(node);var selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);return selection.toString();})()""")
@@ -80,7 +80,7 @@ class ReaderRecoveryProbe {
             fun hasDraftSelection(state: ReaderUiState) = state.selection?.let {
                 it.quotation == expectedDraftQuotation && it.location.payloadJson == expectedDraftSelection
             } == true
-            compose.onNodeWithText("Keep selected passage").performScrollTo().performClick()
+            compose.clickReaderTool("Keep selected passage")
             ReadiumProofTest.await(message = { fixtureDiagnostics(scenario, source.id) }) {
                 compose.waitForIdle()
                 val state = modelState(scenario)
@@ -132,7 +132,7 @@ class ReaderRecoveryProbe {
             ReadiumProofTest.waitForWeb(scenario, "two.xhtml")
             compose.onNodeWithTag("reader-reflection").performScrollTo().assertTextContains("Acknowledged draft survives actual process death.")
             assertEquals("EPUB/two.xhtml", ReadiumProofTest.onMain { native.currentLocator.value.href.toString() })
-            compose.onNodeWithText("Saved items").performScrollTo().performClick()
+            compose.clickReaderTool("Saved items")
             compose.onAllNodesWithTag("reader-open-capture").onFirst().performScrollTo().performClick()
             ReadiumProofTest.waitForWeb(scenario, "one.xhtml")
             ReadiumProofTest.await { ReadiumProofTest.script(scenario, "one.xhtml", "document.querySelectorAll('.commonplace-proof-highlight').length").trim('"') != "0" }

@@ -14,6 +14,15 @@ interface ReaderDao {
     @Query("UPDATE sources SET availability = :availability, modifiedAt = :modifiedAt WHERE id = :id")
     suspend fun setAvailability(id: String, availability: SourceAvailability, modifiedAt: Long)
     @Query("SELECT * FROM sources ORDER BY createdAt DESC, id") fun observeSources(): Flow<List<SourceEntity>>
+
+    @Query("""
+        SELECT sources.id FROM sources
+        INNER JOIN reading_state ON reading_state.sourceId = sources.id
+        WHERE sources.format = 'EPUB' AND sources.availability = 'AVAILABLE'
+        ORDER BY reading_state.modifiedAt DESC, sources.id
+        LIMIT 1
+    """)
+    fun observeLatestEpubId(): Flow<String?>
     @Query("SELECT * FROM sources WHERE id = :id") suspend fun source(id: String): SourceEntity?
     @Query("SELECT * FROM entries WHERE sourceId = :sourceId ORDER BY createdAt, id") fun observeEntries(sourceId: String): Flow<List<EntryEntity>>
     @Insert suspend fun insertEntry(entry: EntryEntity)

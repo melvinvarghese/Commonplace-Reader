@@ -13,6 +13,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import android.content.pm.ActivityInfo
@@ -47,6 +50,57 @@ class ReadiumProofTest {
     // Thread.sleep alone freezes a test-clock-owned recomposer even while Android stays idle.
     private fun navigator(scenario: ActivityScenario<ReaderActivity>): EpubNavigatorFragment =
         Companion.navigator(scenario, compose)
+    @Test fun eInkControlsTurnPagesAndUpdateTheSameNavigator() = withBook { _, scenario ->
+        val native = navigator(scenario)
+        waitForWeb(scenario, "one.xhtml")
+        compose.onNodeWithText("Hide tools").assertDoesNotExist()
+        compose.onNodeWithText("Tools").assertIsDisplayed()
+        compose.waitUntil(15_000) {
+            compose.onNodeWithText("Next").fetchSemanticsNode().config
+                .contains(SemanticsProperties.Disabled).not()
+        }
+        val initial = onMain { native.currentLocator.value }
+        val page = compose.onNodeWithTag("reader-page")
+        page.performTouchInput { click(Offset(width * 0.9f, height * 0.5f)) }
+        await { onMain { native.currentLocator.value != initial } }
+        compose.onNodeWithText("Previous").performClick()
+        await {
+            onMain {
+                val location = native.currentLocator.value
+                location.href == initial.href &&
+                    location.locations.progression == initial.locations.progression
+            }
+        }
+        waitForWeb(scenario, "one.xhtml")
+        page.performTouchInput { click(center) }
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText("Hide tools").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Hide tools").assertIsDisplayed()
+
+        val preferences = (context as CommonplaceApplication).container.readerPreferences
+        val prior = runBlocking { preferences.observeEpubTypography().first() }
+        try {
+            compose.clickReaderTool("Reading settings")
+            compose.onNodeWithContentDescription("Text size").performSemanticsAction(SemanticsActions.SetProgress) { it(1.3f) }
+            compose.onNodeWithText("Text size 130%").assertIsDisplayed()
+            compose.onNodeWithText("Apply").performClick()
+            var storedSize = 0.0
+            var appliedSize = 0.0
+            val systemScale = onMain { native.resources.configuration.fontScale }
+            await(message = { "Stored text scale was $storedSize; Readium font size was $appliedSize" }) {
+                compose.waitForIdle()
+                storedSize = runBlocking { preferences.observeEpubTypography().first().textScale }
+                appliedSize = onMain { native.settings.value.fontSize }
+                kotlin.math.abs(storedSize - 1.3) < 0.01 &&
+                    kotlin.math.abs(appliedSize - 1.3 * systemScale) < 0.02
+            }
+            assertSame(native, navigator(scenario))
+        } finally {
+            runBlocking { preferences.setEpubTypography(prior) }
+        }
+    }
+
     @Test fun readerOwnsOneRealNavigator() = withBook { source, scenario ->
         val old = navigator(scenario)
         val retiredPublication = nativePublication(old)
@@ -57,9 +111,9 @@ class ReadiumProofTest {
         await { retiredPublication.get(org.readium.r2.shared.util.Url("EPUB/one.xhtml")!!) == null }
         scenario.onActivity { assertEquals(1, it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().size); assertFalse(old.isAdded); assertNull(old.view) }
         // A preference recomposition must keep the current native session, not reopen it.
-        compose.onNodeWithText("Dark reading").performScrollTo().performClick()
+        compose.clickReaderTool("Dark reading")
         assertSame(reopened, navigator(scenario))
-        compose.onNodeWithText("Dark reading").performScrollTo().performClick()
+        compose.clickReaderTool("Dark reading")
         assertNotNull(repositorySource(source.id))
     }
 
@@ -91,7 +145,7 @@ class ReadiumProofTest {
         }
         try {
             repeat(3) {
-                compose.onNodeWithText("Saved items").performScrollTo().performClick()
+                compose.clickReaderTool("Saved items")
                 sameSessionInLayout(wide = false)
                 // Resize the window, not the Activity configuration: one host lifetime,
                 // crossing the same constraints threshold that IME resizing can cross.
@@ -99,7 +153,7 @@ class ReadiumProofTest {
                 sameSessionInLayout(wide = true)
                 scenario.onActivity { activity -> activity.window.setLayout(originalWidth, originalHeight) }
                 sameSessionInLayout(wide = false)
-                compose.onNodeWithText("Saved items").performScrollTo().performClick()
+                compose.clickReaderTool("Saved items")
                 sameSessionInLayout(wide = false)
             }
         } finally {
@@ -115,14 +169,14 @@ class ReadiumProofTest {
         val native = navigator(scenario)
         waitForWeb(scenario, "one.xhtml")
         assertTrue(org.json.JSONTokener(script(scenario, "one.xhtml", "document.body.textContent")).nextValue().toString().contains(ReaderProofFixture.MULTILINGUAL))
-        compose.onNodeWithText("Search in book").performScrollTo().performClick()
+        compose.clickReaderTool("Search in book")
         compose.onNodeWithTag("reader-search-query").performTextInput(ReaderProofFixture.MULTILINGUAL)
         compose.onNodeWithText("Find").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("reader-search-result").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         compose.onAllNodesWithTag("reader-search-result").onFirst().performClick()
         waitForWeb(scenario, "one.xhtml")
         val selection = selectSecond(scenario, native)
-        compose.onNodeWithText("Keep selected passage").performScrollTo().performClick()
+        compose.clickReaderTool("Keep selected passage")
         compose.onNodeWithTag("reader-reflection").performScrollTo().performTextInput(ReaderProofFixture.REFLECTION)
         compose.onNodeWithTag("reader-save").performScrollTo().performClick()
         await { runBlocking { repository.observeEntries(source.id).first().any { it.kind == EntryKind.HIGHLIGHT && it.body == ReaderProofFixture.REFLECTION } } }
@@ -132,25 +186,30 @@ class ReadiumProofTest {
         assertTrue(selection.text.before.orEmpty().contains("Second context"))
         go(scenario, native, Locator.fromJSON(JSONObject("""{"href":"EPUB/two.xhtml","type":"application/xhtml+xml"}"""))!!)
         waitForWeb(scenario, "two.xhtml")
-        compose.onNodeWithText("Bookmark").performScrollTo().performClick()
+        compose.clickReaderTool("Bookmark")
         await { runBlocking { repository.getBookmarks(source.id).isNotEmpty() } }
         scenario.moveToState(Lifecycle.State.CREATED)
         await { runBlocking { repository.getProgress(source.id)?.payloadJson?.contains("two.xhtml") == true } }
         scenario.moveToState(Lifecycle.State.RESUMED)
         scenario.recreate()
-        val restored = navigator(scenario)
-        await { onMain { restored.currentLocator.value.href.toString().contains("two.xhtml") } }
-        compose.onNodeWithText("Saved items").performScrollTo().performClick()
+        navigator(scenario)
+        waitForWeb(scenario, "two.xhtml")
+        compose.clickReaderTool("Saved items")
+        // A restored locator can be available before the new WebView accepts navigation.
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithTag("reader-open-capture").fetchSemanticsNodes()
+                .firstOrNull()?.config?.contains(SemanticsProperties.Disabled) == false
+        }
         compose.onAllNodesWithTag("reader-open-capture").onFirst().performScrollTo().performClick()
         waitForWeb(scenario, "one.xhtml")
         await { script(scenario, "one.xhtml", "Array.from(document.querySelectorAll('.commonplace-proof-highlight')).some(function(e){var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0 && r.height>0 && r.right>0 && r.bottom>0 && r.left<innerWidth && r.top<innerHeight && Number(s.opacity)>0 && s.backgroundColor!=='rgba(0, 0, 0, 0)';})") == "true" }
         assertEquals(selection.toJSON().toString(), runBlocking { repository.observeEntries(source.id).first().single { it.id == entry.id }.location!!.payloadJson })
         val savedBookmark = runBlocking { repository.getBookmarks(source.id).single() }
-        compose.onNodeWithText("Saved items").performScrollTo().performClick()
+        compose.clickReaderTool("Saved items")
         compose.onAllNodesWithTag("reader-open-bookmark").onFirst().performScrollTo().performClick()
         waitForWeb(scenario, "two.xhtml")
         assertEquals(savedBookmark.location.payloadJson, runBlocking { repository.getBookmarks(source.id).single().location.payloadJson })
-        compose.onNodeWithText("Saved items").performScrollTo().performClick()
+        compose.clickReaderTool("Saved items")
         compose.onNodeWithTag("reader-annotation").performScrollTo().performTextInput("Synthetic source annotation")
         compose.onNodeWithText("Save annotation").performScrollTo().performClick()
         await { runBlocking { repository.observeEntries(source.id).first().any { it.kind == EntryKind.ANNOTATION && it.body == "Synthetic source annotation" && it.location == null } } }
@@ -245,19 +304,20 @@ class ReadiumProofTest {
             awaitConfiguration(2f, Configuration.ORIENTATION_LANDSCAPE)
             navigator(scenario); waitForWeb(scenario, "one.xhtml")
             scenario.onActivity { assertEquals(2f, it.resources.configuration.fontScale, 0.01f); assertEquals(Configuration.ORIENTATION_LANDSCAPE, it.resources.configuration.orientation) }
+            compose.showReaderTools()
             for (label in listOf("Library", "Keep selected passage", "Bookmark", "Search in book", "Saved items", "Dark reading")) {
                 val node = compose.onNodeWithText(label)
                 if (label != "Library") node.performScrollTo()
                 node.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
             }
-            compose.onNodeWithText("Dark reading").performScrollTo().performClick()
+            compose.clickReaderTool("Dark reading")
             val native = navigator(scenario)
             await { onMain { native.settings.value.theme == org.readium.r2.navigator.preferences.Theme.DARK } }
             val image = automation.takeScreenshot()
             assertNotNull(image)
             java.io.FileOutputStream(File(context.filesDir, "reader-proof-200-landscape.png")).use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             image.recycle()
-            compose.onNodeWithText("Dark reading").performScrollTo().performClick()
+            compose.clickReaderTool("Dark reading")
         } finally {
             shell("settings put system font_scale $originalScale")
             scenario.onActivity { it.requestedOrientation = originalRequest }
@@ -365,4 +425,15 @@ class ReadiumProofTest {
         }
         fun go(scenario: ActivityScenario<ReaderActivity>, native: EpubNavigatorFragment, locator: Locator) { scenario.onActivity { assertTrue(native.go(locator)) } }
     }
+}
+
+private fun ComposeTestRule.showReaderTools() {
+    if (onAllNodesWithText("Tools").fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithText("Tools").performClick()
+    }
+}
+
+internal fun ComposeTestRule.clickReaderTool(label: String) {
+    showReaderTools()
+    onNodeWithText(label).performScrollTo().performClick()
 }

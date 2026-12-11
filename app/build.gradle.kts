@@ -68,7 +68,7 @@ val generateHybridPdfJs = tasks.register<Exec>("generateHybridPdfJs") {
     group = "build"
     description = "Transpile the pinned PDF.js 4.10.38 modules for Android WebView 69."
     workingDir(rootProject.projectDir)
-    commandLine("npm", "run", "build:hybrid-pdfjs")
+    commandLine("node", "tools/build_hybrid_pdfjs.mjs")
     inputs.files(
         rootProject.file("package.json"),
         rootProject.file("package-lock.json"),

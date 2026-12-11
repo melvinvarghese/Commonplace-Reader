@@ -8,9 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -19,6 +23,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import im.commonplace.reader.R
+import im.commonplace.reader.data.EpubTypography
 import im.commonplace.reader.data.ReaderPreferences
 import im.commonplace.reader.reader.*
 import im.commonplace.reader.reader.epub.ReadiumHost
@@ -26,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 @Composable
 fun ReaderScreen(activity: FragmentActivity, model: ReaderViewModel, preferences: ReaderPreferences, dark: Boolean, onLibrary: () -> Unit, exitLabel: String = "Library") {
@@ -39,6 +45,11 @@ fun ReaderScreen(activity: FragmentActivity, model: ReaderViewModel, preferences
 @Composable
 private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewModel, state: ReaderUiState, preferences: ReaderPreferences, dark: Boolean, onLibrary: () -> Unit, exitLabel: String) {
     val scope = rememberCoroutineScope()
+    val typography = remember(preferences) { preferences.observeEpubTypography() }
+        .collectAsStateWithLifecycle(initialValue = EpubTypography()).value
+    val fontScale = LocalDensity.current.fontScale
+    var toolsVisible by rememberSaveable { mutableStateOf(false) }
+    var typographyVisible by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var externalUrl by remember { mutableStateOf<String?>(null) }
     var savedItems by remember { mutableStateOf(false) }
@@ -54,11 +65,14 @@ private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewMode
         source?.takeIf { it.format == DocumentFormat.EPUB && it.availability == im.commonplace.reader.data.SourceAvailability.AVAILABLE }?.let {
             ReadiumHost(activity, it, state.currentLocation ?: state.initialLocation,
                 event = { event -> model.onReaderEvent(it.id, event,state.readerSession) },
-                externalLink = { url -> externalUrl = url }, notice = { message -> notice = message })
+                externalLink = { url -> externalUrl = url },
+                notice = { message -> notice = message },
+                toggleTools = { toolsVisible = !toolsVisible },
+            ).apply { setReadingAppearance(dark, typography, fontScale) }
         }
     }
     DisposableEffect(host) { onDispose { searchJob?.cancel(); host?.close() } }
-    SideEffect { host?.setDarkReading(dark) }
+    SideEffect { host?.setReadingAppearance(dark, typography, fontScale) }
     LaunchedEffect(host, state.highlights) { host?.setHighlights(state.highlights) }
     val nativeReady = if (host != null) host.ready.collectAsStateWithLifecycle().value else false
     LaunchedEffect(host,nativeReady,state.pendingEntryJump?.requestId) {
@@ -77,10 +91,11 @@ private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewMode
                 TextButton(onClick = onLibrary, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text(exitLabel) }
                 Text(source?.title ?: "Opening reader", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (toolsVisible) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { host?.selectPassage() }, enabled = nativeReady, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Keep selected passage") }
                 TextButton(onClick = model::addBookmark, enabled = nativeReady && state.currentLocation != null, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Bookmark") }
                 TextButton(onClick = { searchVisible = true }, enabled = nativeReady && state.capabilities.search !is CapabilityStatus.Unavailable, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Search in book") }
+                TextButton(onClick = { typographyVisible = true }, enabled = nativeReady, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reading settings") }
                 TextButton(onClick = { savedItems = !savedItems }, enabled = source != null, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Saved items") }
                 TextButton(onClick = {
                     scope.launch {
@@ -132,7 +147,7 @@ private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewMode
                 )) {
                     if (host != null) AndroidView(
                         factory = { context -> FragmentContainerView(context).apply { id = R.id.readium_container; doOnAttach { host.attach(id) } } },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().testTag("reader-page"),
                     )
                     if (state.phase == ReaderPhase.Opening && !nativeReady) CircularProgressIndicator(Modifier.padding(24.dp))
                 }
@@ -146,8 +161,28 @@ private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewMode
                     }
                 }
             }
+            if (host != null) {
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { host.turnPage(forward = false) }, enabled = nativeReady, modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous") }
+                    TextButton(onClick = { toolsVisible = !toolsVisible }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (toolsVisible) "Hide tools" else "Tools") }
+                    TextButton(onClick = { host.turnPage(forward = true) }, enabled = nativeReady, modifier = Modifier.heightIn(min = 48.dp)) { Text("Next") }
+                }
+            }
         }
     }
+    if (typographyVisible) EpubTypographyDialog(
+        typography = typography,
+        onDismiss = { typographyVisible = false },
+        onApply = { updated ->
+            typographyVisible = false
+            scope.launch {
+                try { preferences.setEpubTypography(updated) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { notice = "Reading settings could not be saved. Retry." }
+            }
+        },
+    )
     if (searchVisible) AlertDialog(
         onDismissRequest = { searchJob?.cancel(); searchVisible = false },
         title = { Text("Search in book") },
@@ -180,4 +215,36 @@ private fun ReaderSourceScreen(activity: FragmentActivity, model: ReaderViewMode
             dismissButton = { TextButton(onClick = { externalUrl = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
         )
     }
+}
+
+@Composable
+private fun EpubTypographyDialog(
+    typography: EpubTypography,
+    onDismiss: () -> Unit,
+    onApply: (EpubTypography) -> Unit,
+) {
+    var draft by remember(typography) { mutableStateOf(typography) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reading settings") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Text size ${(draft.textScale * 100).roundToInt()}%")
+                Slider(draft.textScale.toFloat(), { draft = draft.copy(textScale = it.toDouble()) },
+                    valueRange = 0.8f..1.6f, steps = 7,
+                    modifier = Modifier.semantics { contentDescription = "Text size" })
+                Text("Line spacing ${(draft.lineHeight * 100).roundToInt()}%")
+                Slider(draft.lineHeight.toFloat(), { draft = draft.copy(lineHeight = it.toDouble()) },
+                    valueRange = 1.2f..1.8f, steps = 5,
+                    modifier = Modifier.semantics { contentDescription = "Line spacing" })
+                Text("Page margins ${(draft.pageMargins * 100).roundToInt()}%")
+                Slider(draft.pageMargins.toFloat(), { draft = draft.copy(pageMargins = it.toDouble()) },
+                    valueRange = 0.5f..1.5f, steps = 3,
+                    modifier = Modifier.semantics { contentDescription = "Page margins" })
+                TextButton(onClick = { draft = EpubTypography() }) { Text("Reset") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(draft) }) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

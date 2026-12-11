@@ -8,6 +8,7 @@ import android.view.Menu
 import android.view.MenuItem
 import androidx.fragment.app.FragmentActivity
 import im.commonplace.reader.data.EntryEntity
+import im.commonplace.reader.data.EpubTypography
 import im.commonplace.reader.data.SourceEntity
 import im.commonplace.reader.reader.*
 import java.io.IOException
@@ -21,6 +22,9 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.html.HtmlDecorationTemplate
 import org.readium.r2.navigator.html.HtmlDecorationTemplates
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.publication.Layout
 import org.readium.r2.shared.publication.Locator
@@ -48,6 +52,7 @@ class ReadiumHost(
     private val event: (ReaderEvent) -> Unit,
     private val externalLink: (String) -> Unit,
     private val notice: (String) -> Unit,
+    private val toggleTools: () -> Unit = {},
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var publication: Publication? = null
@@ -56,6 +61,8 @@ class ReadiumHost(
     private var decorationsJob: Job? = null
     private var closed = false
     private var darkReading = false
+    private var typography = EpubTypography()
+    private var systemFontScale = activity.resources.configuration.fontScale
     private var highlights = emptyList<EntryEntity>()
     private var rendered = false
     private var selected = false
@@ -162,6 +169,20 @@ class ReadiumHost(
                 val fragment = factory.instantiate(activity.classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
                 publication = book
                 navigator = fragment
+                fragment.addInputListener(object : InputListener {
+                    override fun onTap(event: TapEvent): Boolean {
+                        val width = fragment.view?.width?.takeIf { it > 0 } ?: return false
+                        if (closed || !readyState.value) return false
+                        val position = event.point.x / width
+                        if (position in 0.25f..0.75f) {
+                            toggleTools()
+                        } else {
+                            val rtl = fragment.overflow.value.readingProgression == ReadingProgression.RTL
+                            turnPage(forward = (position > 0.75f) != rtl)
+                        }
+                        return true
+                    }
+                })
                 stage = "attach-navigator"
                 activity.supportFragmentManager.beginTransaction().replace(containerId, fragment, "readium:${source.id}").commitNow()
                 transferred = true
@@ -183,8 +204,28 @@ class ReadiumHost(
             }
         }
     }
-    fun setDarkReading(dark: Boolean) { if (darkReading == dark) return; darkReading = dark; navigator?.submitPreferences(preferences()) }
-    private fun preferences() = EpubPreferences(theme = if (darkReading) Theme.DARK else Theme.LIGHT, fontSize = activity.resources.configuration.fontScale.toDouble())
+    internal fun setReadingAppearance(dark: Boolean, typography: EpubTypography, fontScale: Float) {
+        if (darkReading == dark && this.typography == typography && systemFontScale == fontScale) return
+        darkReading = dark
+        this.typography = typography
+        systemFontScale = fontScale
+        navigator?.submitPreferences(preferences())
+    }
+
+    private fun preferences() = EpubPreferences(
+        theme = if (darkReading) Theme.DARK else Theme.LIGHT,
+        scroll = false,
+        fontSize = systemFontScale * typography.textScale,
+        lineHeight = typography.lineHeight,
+        pageMargins = typography.pageMargins,
+        publisherStyles = false,
+    )
+
+    fun turnPage(forward: Boolean) {
+        val native = navigator ?: return
+        if (closed || !readyState.value) return
+        if (forward) native.goForward(animated = false) else native.goBackward(animated = false)
+    }
     fun setHighlights(entries: List<EntryEntity>) {
         if (entries == highlights) return
         highlights = entries

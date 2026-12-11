@@ -2,3 +2,9 @@
 *.pdf binary
 *.epub binary
 *.ttf binary
+
+# PDF.js source and generated assets are verified byte-for-byte.
+third_party/vendor/pdfjs-4.10.38/*.mjs text eol=lf
+third_party/licenses/hybrid/pdfjs-4.10.38.sha256 text eol=lf
+app/src/hybrid/assets/hybrid/pdf*.mjs text eol=lf
+app/src/hybrid/assets/hybrid/pdfjs-build.json text eol=lf

@@ -43,7 +43,7 @@ class NotebookPassageTest {
     private lateinit var secondId: String
     private lateinit var secondExact: String
     @Before fun prepareNativeTargetsAndThirdProgressPosition() {
-        val chapter="""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two distant occurrences</title></head><body><h1>Two occurrences</h1><p>${ReaderProofFixture.MULTILINGUAL}</p><p id="first">First context. ${ReaderProofFixture.QUOTATION} First ending.</p><p>${"Original synthetic distance between passages. ".repeat(1200)}</p><p id="second">Second context. ${ReaderProofFixture.QUOTATION} Second ending.</p></body></html>"""
+        val chapter="""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two distant occurrences</title></head><body><h1>Two occurrences</h1><p>${ReaderProofFixture.MULTILINGUAL}</p><p id="first">First context. ${ReaderProofFixture.QUOTATION}—First ending.</p><p>${"Original synthetic distance between passages. ".repeat(1200)}</p><p id="second">Second context. ${ReaderProofFixture.QUOTATION}—Second ending.</p></body></html>"""
         source=runBlocking {
             container.readerPreferences.setDarkReading(false)
             ReaderProofFixture.import(context,ReaderProofFixture.withEntry(ReaderProofFixture.bytes(),"EPUB/one.xhtml",chapter))
@@ -70,11 +70,15 @@ class NotebookPassageTest {
     private fun launchEntry(id: String)=ActivityScenario.launch<ReaderActivity>(Intent(context,ReaderActivity::class.java).putExtra("entryId",id))
     private fun assertAt(scenario: ActivityScenario<ReaderActivity>,paragraph: String) {
         navigator(scenario,compose);waitForWeb(scenario,"one.xhtml")
-        await {
+        var jump: EntryJump? = null
+        var visible = false
+        await(message = { "Paragraph $paragraph visible=$visible pending=${jump?.requestId} accepted=${jump?.commandAccepted}" }) {
+            // Advance the delay between the reader's WebView visibility checks.
+            compose.mainClock.advanceTimeBy(50)
             compose.waitForIdle()
-            var consumed=false
-            scenario.onActivity { consumed=ViewModelProvider(it)[ReaderViewModel::class.java].uiState.value.pendingEntryJump==null }
-            consumed && script(scenario,"one.xhtml","""(function(){var r=document.getElementById('$paragraph').getBoundingClientRect();return r.right>0 && r.left<innerWidth && r.bottom>0 && r.top<innerHeight;})()""")=="true"
+            scenario.onActivity { jump = ViewModelProvider(it)[ReaderViewModel::class.java].uiState.value.pendingEntryJump }
+            visible = script(scenario,"one.xhtml","""(function(){var r=document.getElementById('$paragraph').getBoundingClientRect();return r.right>0 && r.left<innerWidth && r.bottom>0 && r.top<innerHeight;})()""") == "true"
+            jump == null && visible
         }
     }
     @Test fun entryLocationBeatsLastProgress() {
@@ -146,7 +150,10 @@ class NotebookPassageTest {
                 compose.onNodeWithText("Open passage").performScrollTo().performClick()
                 val reader=instrumentation.waitForMonitorWithTimeout(monitor,20_000)
                 assertTrue(reader is ReaderActivity)
-                compose.waitUntil(15_000) { compose.onAllNodesWithText("Back to entry").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText("Resolving entry").fetchSemanticsNodes().isEmpty() &&
+                        compose.onAllNodesWithText("Back to entry").fetchSemanticsNodes().size == 1
+                }
                 compose.onNodeWithText("Back to entry").performClick()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Notebook second reflection").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Notebook second reflection").performScrollTo().assertIsDisplayed()

@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import im.commonplace.reader.data.ReaderRepository
+import im.commonplace.reader.data.SourceAvailability
 import im.commonplace.reader.data.SourceEntity
 import im.commonplace.reader.imports.DocumentImporter
 import im.commonplace.reader.imports.ImportResult
@@ -16,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface LibraryUiState {
     data object Empty : LibraryUiState
     data object Loading : LibraryUiState
-    data class Books(val sources: List<SourceEntity>) : LibraryUiState
+    data class Books(val sources: List<SourceEntity>, val latestEpub: SourceEntity? = null) : LibraryUiState
     data class Error(val message: String) : LibraryUiState
 }
 class LibraryViewModel(private val repository: ReaderRepository, private val importer: DocumentImporter) : ViewModel() {
@@ -33,11 +35,14 @@ class LibraryViewModel(private val repository: ReaderRepository, private val imp
         try {
             importer.reconcile()
             viewModelScope.launch {
-                repository.observeSources().catch {
+                repository.observeSources().combine(repository.observeLatestEpubId()) { sources, latestEpubId ->
+                    if (sources.isEmpty()) LibraryUiState.Empty
+                    else LibraryUiState.Books(sources, sources.firstOrNull {
+                        it.id == latestEpubId && it.availability == SourceAvailability.AVAILABLE
+                    })
+                }.catch {
                     _uiState.value = LibraryUiState.Error("Your library could not be loaded. Restart to retry; your writing has not been deleted.")
-                }.collect { sources ->
-                    _uiState.value = if (sources.isEmpty()) LibraryUiState.Empty else LibraryUiState.Books(sources)
-                }
+                }.collect { _uiState.value = it }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

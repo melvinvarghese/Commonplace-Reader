@@ -25,6 +25,7 @@ import im.commonplace.reader.data.SourceAvailability
 import im.commonplace.reader.imports.ImportResult
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,6 +104,19 @@ fun LibraryScreen(contentPadding: PaddingValues) {
         }
         val books = state as? LibraryUiState.Books
         if (books != null) {
+            books.latestEpub?.let { source ->
+                item(key = "continue-reading") {
+                    OutlinedButton(
+                        onClick = { viewModel.openExisting(source.id) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Text("Continue reading", style = MaterialTheme.typography.labelLarge)
+                            Text(source.title, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                        }
+                    }
+                }
+            }
             items(books.sources, key = { it.id }) { source ->
                 Surface(onClick = { viewModel.openExisting(source.id) }, modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium, tonalElevation = 0.dp) {
